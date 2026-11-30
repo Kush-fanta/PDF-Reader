@@ -1,26 +1,33 @@
+# PDF Question Answering with OpenRouter
 
-# PDF Question Answering with Hugging Face and Llama-3
-
-This project is a Streamlit-based web application that allows users to upload a PDF file, create vector embeddings using Hugging Face's `sentence-transformers`, and ask questions about the document using the **Llama-3** model via the **Groq API**. The app leverages **LangChain** for document processing, embeddings, and question-answering.
+This project is a Streamlit-based web application that allows users to upload a PDF file, create vector embeddings with **NVIDIA Nemotron 3.5 Embed 8B**, and ask questions about the document using **Baidu ERNIE 5.5 Flash**. Both models are called through **[OpenRouter](https://openrouter.ai)**'s OpenAI-compatible API. The app leverages **LangChain** for document processing, embeddings, and question-answering, and **FAISS** for similarity search.
 
 ---
 
 ## Features
 
 - **PDF Upload**: Users can upload a PDF file for processing.
-- **Vector Embeddings**: The app creates vector embeddings for the uploaded PDF using Hugging Face's `sentence-transformers/all-MiniLM-L6-v2` model.
-- **Question Answering**: Users can ask questions about the document, and the app provides answers using the **Llama-3** model via the Groq API.
+- **Vector Embeddings**: The app creates vector embeddings for the uploaded PDF using `nvidia/nemotron-3.5-embed-8b:free` via OpenRouter and stores them in an in-memory FAISS index.
+- **Question Answering**: Users can ask questions about the document, and the app answers using `baidu/ernie-5.5-flash-preview:free` via OpenRouter.
 - **Document Similarity Search**: The app displays the relevant parts of the document that were used to generate the answer.
+
+---
+
+## Technology Stack
+
+- **Frontend**: Streamlit
+- **Model gateway**: OpenRouter (via `langchain-openai`)
+- **LLM**: Baidu ERNIE 5.5 Flash (`baidu/ernie-5.5-flash-preview:free`)
+- **Embeddings**: NVIDIA Nemotron 3.5 Embed 8B (`nvidia/nemotron-3.5-embed-8b:free`)
+- **Vector store**: FAISS
+- **Framework**: LangChain 1.x (LCEL)
 
 ---
 
 ## Prerequisites
 
-Before running the app, ensure you have the following:
-
-1. **Python 3.8 or higher** installed.
-2. **Hugging Face API Token**: Obtain your API token from [Hugging Face](https://huggingface.co/settings/tokens).
-3. **Groq API Key**: Obtain your API key from [Groq](https://console.groq.com/keys).
+1. **Python 3.11 or higher** installed.
+2. **OpenRouter API Key**: Create one at [openrouter.ai/keys](https://openrouter.ai/keys). The default models are free.
 
 ---
 
@@ -28,8 +35,8 @@ Before running the app, ensure you have the following:
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/your-username/pdf-qa-with-huggingface-llama3.git
-   cd pdf-qa-with-huggingface-llama3
+   git clone https://github.com/Kush-fanta/PDF-Reader.git
+   cd PDF-Reader
    ```
 
 2. **Create a virtual environment**:
@@ -43,12 +50,24 @@ Before running the app, ensure you have the following:
    pip install -r requirements.txt
    ```
 
-4. **Set up API keys**:
-   - Open the `app.py` file and replace the following placeholders with your actual API keys:
-     ```python
-     groq_api = "your_groq_api_key_here"  # Replace with your Groq API key
-     hf_api_key = "your_huggingface_api_key_here"  # Replace with your Hugging Face API key
-     ```
+4. **Set up your API key** (see [Secrets](#secrets) below), or enter it in the sidebar when the app starts.
+
+---
+
+## Secrets
+
+The app reads these keys:
+
+| Key | Used for |
+| --- | --- |
+| `OPENROUTER_API_KEY` | LLM and embeddings |
+| `OPENROUTER_MODEL` *(optional)* | Override the chat model (default `baidu/ernie-5.5-flash-preview:free`) |
+| `OPENROUTER_EMBED_MODEL` *(optional)* | Override the embedding model (default `nvidia/nemotron-3.5-embed-8b:free`) |
+
+- **Locally:** copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` and fill in your key (the file is git-ignored). Environment variables with the same names also work.
+- **Streamlit Community Cloud:** paste the same `KEY = "value"` lines into *App settings → Secrets*.
+- **Hugging Face Spaces:** add `OPENROUTER_API_KEY` under *Settings → Variables and secrets*; Spaces expose secrets as environment variables, which the app reads.
+- If no key is configured, the app asks for it in the sidebar.
 
 ---
 
@@ -56,11 +75,10 @@ Before running the app, ensure you have the following:
 
 1. **Run the Streamlit app**:
    ```bash
-   streamlit run app.py
+   streamlit run document_reader.py
    ```
 
-2. **Enter API Keys**:
-   - When the app launches, you will be prompted to enter your **Hugging Face API Token** and **Groq API Key**.
+2. **Enter your API key** in the sidebar if you haven't configured it as a secret.
 
 3. **Upload a PDF**:
    - Use the file uploader to upload a PDF file.
@@ -79,52 +97,25 @@ Before running the app, ensure you have the following:
 ## Project Structure
 
 ```
-pdf-qa-with-huggingface-llama3/
-├── app.py                  # Main Streamlit application
-├── README.md               # Project documentation
-├── requirements.txt        # List of dependencies
-└── .env                    # Optional: Store API keys (not used in this version)
-```
-
----
-
-## Dependencies
-
-The project uses the following Python libraries:
-
-- **Streamlit**: For building the web interface.
-- **LangChain**: For document processing, embeddings, and question-answering.
-- **Hugging Face Transformers**: For generating vector embeddings.
-- **FAISS**: For efficient similarity search of embeddings.
-- **PyPDFLoader**: For loading and processing PDF files.
-
-You can install all dependencies using the `requirements.txt` file:
-```bash
-pip install -r requirements.txt
+PDF-Reader/
+├── document_reader.py                 # Main Streamlit application
+├── README.md                          # Project documentation
+├── requirements.txt                   # List of dependencies
+├── .streamlit/secrets.toml.example    # Template for .streamlit/secrets.toml
+└── .github/workflows/main.yml         # Syncs main to the Hugging Face Space
 ```
 
 ---
 
 ## Customization
 
-- **Change Embedding Model**:
-  - To use a different Hugging Face embedding model, update the `model_name` parameter in the `HuggingFaceEmbeddings` initialization:
-    ```python
-    embeddings = HuggingFaceEmbeddings(model_name="your-model-name")
-    ```
-
-- **Change LLM Model**:
-  - To use a different model with the Groq API, update the `model_name` parameter in the `ChatGroq` initialization:
-    ```python
-    llm = ChatGroq(groq_api_key=groq_api, model_name="your-model-name")
-    ```
+- **Change models**: set `OPENROUTER_MODEL` and/or `OPENROUTER_EMBED_MODEL` (in secrets or the environment) to any model ID listed on [OpenRouter](https://openrouter.ai/models). No code changes are needed.
 
 ---
 ## Acknowledgments
 
-- **Hugging Face**: For providing the `sentence-transformers` models.
-- **Groq**: For providing access to the Llama-3 model via their API.
+- **OpenRouter**: For a single OpenAI-compatible API in front of many models.
+- **Baidu** and **NVIDIA**: For the ERNIE 5.5 Flash and Nemotron Embed models.
 - **LangChain**: For simplifying document processing and question-answering workflows.
 
 ---
-

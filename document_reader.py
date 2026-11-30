@@ -1,15 +1,45 @@
 import streamlit as st
 import os
 from operator import itemgetter
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnableParallel, RunnablePassthrough
 from langchain_community.vectorstores import FAISS
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_huggingface import HuggingFaceEmbeddings
 import tempfile
+
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_LLM_MODEL = "baidu/ernie-5.5-flash-preview:free"
+DEFAULT_EMBED_MODEL = "nvidia/nemotron-3.5-embed-8b:free"
+
+
+def get_secret(name):
+    """Read a value from Streamlit secrets, falling back to environment variables."""
+    try:
+        value = st.secrets.get(name)
+    except Exception:  # st.secrets raises when no secrets.toml exists
+        value = None
+    return value or os.getenv(name)
+
+
+@st.cache_resource
+def get_llm(api_key, model):
+    return ChatOpenAI(model=model, api_key=api_key, base_url=OPENROUTER_BASE_URL, temperature=0.7)
+
+
+@st.cache_resource
+def get_embeddings(api_key, model):
+    # check_embedding_ctx_length=False sends raw strings; otherwise tiktoken token IDs
+    # are sent, which non-OpenAI embedding models reject.
+    return OpenAIEmbeddings(
+        model=model,
+        api_key=api_key,
+        base_url=OPENROUTER_BASE_URL,
+        check_embedding_ctx_length=False,
+    )
 
 
 def format_docs(docs):
@@ -31,26 +61,28 @@ def build_rag_chain(retriever, llm, prompt):
 
 
 # ✅ Streamlit app
-st.title("PDF Question Answering with Hugging Face and Llama-3")
+st.title("PDF Question Answering with OpenRouter")
 
-# ✅ User input for API keys
-st.subheader("Enter API Keys")
-hf_api_key = st.text_input("Enter your Hugging Face API Token", type="password")
-groq_api = st.text_input("Enter your Groq API Key", type="password")
+LLM_MODEL = get_secret("OPENROUTER_MODEL") or DEFAULT_LLM_MODEL
+EMBED_MODEL = get_secret("OPENROUTER_EMBED_MODEL") or DEFAULT_EMBED_MODEL
 
-# ✅ Check if API keys are provided
-if not hf_api_key or not groq_api:
-    st.warning("Please enter both Hugging Face and Groq API keys to proceed.")
-    st.stop()  # Stop the app if API keys are not provided
+# ✅ API key: Streamlit secrets / environment first, sidebar input as fallback
+openrouter_api_key = get_secret("OPENROUTER_API_KEY")
+if not openrouter_api_key:
+    st.sidebar.subheader("Enter API Key")
+    openrouter_api_key = st.sidebar.text_input("Enter your OpenRouter API Key", type="password")
 
-# Set Hugging Face API key as an environment variable
-os.environ["HUGGINGFACEHUB_API_TOKEN"] = hf_api_key
+# ✅ Check if the API key is provided
+if not openrouter_api_key:
+    st.warning("Please enter your OpenRouter API key in the sidebar (or add it to Streamlit secrets) to proceed.")
+    st.stop()  # Stop the app if the API key is not provided
 
-# ✅ Initialize the Groq LLM
+# ✅ Initialize the LLM and embeddings (OpenRouter)
 try:
-    llm = ChatGroq(api_key=groq_api, model="llama-3.1-8b-instant")
+    llm = get_llm(openrouter_api_key, LLM_MODEL)
+    embeddings = get_embeddings(openrouter_api_key, EMBED_MODEL)
 except Exception as e:
-    st.error(f"Failed to initialize Groq LLM: {e}")
+    st.error(f"Failed to initialize OpenRouter clients: {e}")
     st.stop()
 
 # ✅ Define the prompt template
@@ -80,11 +112,6 @@ def create_vector_embeddings(pdf_file):
         # Split the documents into chunks
         text_splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)
         final_documents = text_splitter.split_documents(docs)
-
-        # Initialize Hugging Face Embeddings
-        embeddings = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-MiniLM-L6-v2"
-        )
 
         # Convert document text into a list before passing to FAISS
         texts = [doc.page_content for doc in final_documents]

@@ -1,14 +1,34 @@
 import streamlit as st
 import os
+from operator import itemgetter
 from langchain_groq import ChatGroq
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain.chains.combine_documents import create_stuff_documents_chain
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.prompts import ChatPromptTemplate
-from langchain.chains import create_retrieval_chain
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnableParallel, RunnablePassthrough
 from langchain_community.vectorstores import FAISS
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 import tempfile
+
+
+def format_docs(docs):
+    return "\n\n".join(doc.page_content for doc in docs)
+
+
+def build_rag_chain(retriever, llm, prompt):
+    """{"input": question} -> {"input", "context": [Document], "answer": str}"""
+    answer_chain = (
+        RunnablePassthrough.assign(context=lambda x: format_docs(x["context"]))
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+    return RunnableParallel(
+        input=itemgetter("input"),
+        context=itemgetter("input") | retriever,
+    ).assign(answer=answer_chain)
+
 
 # ✅ Streamlit app
 st.title("PDF Question Answering with Hugging Face and Llama-3")
@@ -28,7 +48,7 @@ os.environ["HUGGINGFACEHUB_API_TOKEN"] = hf_api_key
 
 # ✅ Initialize the Groq LLM
 try:
-    llm = ChatGroq(groq_api_key=groq_api, model_name="llama-3.1-8b-instant")
+    llm = ChatGroq(api_key=groq_api, model="llama-3.1-8b-instant")
 except Exception as e:
     st.error(f"Failed to initialize Groq LLM: {e}")
     st.stop()
@@ -94,9 +114,8 @@ user_prompt = st.text_input("Enter your question about the document")
 
 # ✅ Process the question if vector database is ready
 if user_prompt and "vectors" in st.session_state:
-    document_chain = create_stuff_documents_chain(llm, prompt)
     retriever = st.session_state.vectors.as_retriever()
-    retrieval_chain = create_retrieval_chain(retriever, document_chain)
+    retrieval_chain = build_rag_chain(retriever, llm, prompt)
 
     # ✅ Get the response
     response = retrieval_chain.invoke({'input': user_prompt})

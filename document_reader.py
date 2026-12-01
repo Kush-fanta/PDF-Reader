@@ -68,10 +68,19 @@ LLM_MODEL = get_secret("OPENROUTER_MODEL") or DEFAULT_LLM_MODEL
 EMBED_MODEL = get_secret("OPENROUTER_EMBED_MODEL") or DEFAULT_EMBED_MODEL
 
 # ✅ API key: Streamlit secrets / environment first, sidebar input as fallback
-openrouter_api_key = get_secret("OPENROUTER_API_KEY")
-if not openrouter_api_key:
-    st.sidebar.subheader("Enter API Key")
-    openrouter_api_key = st.sidebar.text_input("Enter your OpenRouter API Key", type="password")
+# The app's own key (secrets / env) is the default; a key typed in the sidebar overrides it.
+default_api_key = get_secret("OPENROUTER_API_KEY")
+st.sidebar.subheader("API Key")
+user_api_key = st.sidebar.text_input(
+    "OpenRouter API Key (optional)" if default_api_key else "Enter your OpenRouter API Key",
+    type="password",
+    help="Optional: use your own key. Leave empty to use the app's built-in key." if default_api_key else None,
+).strip()
+openrouter_api_key = user_api_key or default_api_key
+if user_api_key:
+    st.sidebar.caption("Using your OpenRouter API key.")
+elif default_api_key:
+    st.sidebar.caption("Using the app's built-in OpenRouter key.")
 
 # ✅ Check if the API key is provided
 if not openrouter_api_key:

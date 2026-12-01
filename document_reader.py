@@ -9,6 +9,7 @@ from langchain_core.runnables import RunnableParallel, RunnablePassthrough
 from langchain_community.vectorstores import FAISS
 from langchain_community.document_loaders import PyPDFLoader
 import tempfile
+import traceback
 
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -23,6 +24,28 @@ def get_secret(name):
     except Exception:  # st.secrets raises when no secrets.toml exists
         value = None
     return value or os.getenv(name)
+
+
+def describe_api_error(exc: Exception) -> str | None:
+    """Plain-language message for common OpenRouter/API failures, or None if it's something else.
+
+    Also checks the exception's direct cause/context, in case the API error was wrapped (e.g. by LangGraph).
+    """
+    for err in (exc, exc.__cause__, exc.__context__):
+        if err is None:
+            continue
+        status = getattr(err, "status_code", None) or getattr(getattr(err, "response", None), "status_code", None)
+        name = type(err).__name__
+        if status == 429 or "RateLimit" in name:
+            return ("The AI service is busy right now: the shared free quota has been used up. "
+                    "Please try again in a few minutes, or paste your own OpenRouter API key in the sidebar.")
+        if status in (401, 403) or "Authentication" in name or "PermissionDenied" in name:
+            return "The OpenRouter API key was rejected. Check the key in the sidebar or the app's secrets."
+        if status == 402 or "InsufficientCredits" in name:
+            return "The OpenRouter account is out of credits for this model. Try again later or use your own key."
+        if status in (502, 503) or "APIConnection" in name or "APITimeout" in name or "InternalServer" in name:
+            return "The AI service didn't respond. Please try again in a moment."
+    return None
 
 
 @st.cache_resource
@@ -109,6 +132,7 @@ prompt = ChatPromptTemplate.from_template(
 
 # ✅ Function to create vector embeddings from a PDF file
 def create_vector_embeddings(pdf_file):
+    """Embed the PDF into a FAISS index in session state. Returns True on success."""
     try:
         # Save the uploaded file to a temporary location
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
@@ -134,7 +158,12 @@ def create_vector_embeddings(pdf_file):
         st.session_state.final_documents = final_documents
 
         os.unlink(tmp_file_path)  # Cleanup temp file
+        return True
     except Exception as e:
+        api_msg = describe_api_error(e)
+        if api_msg:
+            st.warning(api_msg)
+            return False
         st.error(f"Failed to create vector embeddings: {e}")
         st.stop()
 
@@ -143,8 +172,8 @@ uploaded_file = st.file_uploader("Upload a PDF file", type="pdf")
 
 # ✅ Button to create vector embeddings
 if uploaded_file and st.button("Create Vector Embeddings"):
-    create_vector_embeddings(uploaded_file)
-    st.write("✅ Vector Database is ready!")
+    if create_vector_embeddings(uploaded_file):
+        st.write("✅ Vector Database is ready!")
 
 # ✅ User input for questions
 user_prompt = st.text_input("Enter your question about the document")
@@ -155,12 +184,22 @@ if user_prompt and "vectors" in st.session_state:
     retrieval_chain = build_rag_chain(retriever, llm, prompt)
 
     # ✅ Get the response
-    response = retrieval_chain.invoke({'input': user_prompt})
-    st.write("Answer:", response['answer'])
+    try:
+        response = retrieval_chain.invoke({'input': user_prompt})
+    except Exception as e:
+        api_msg = describe_api_error(e)
+        if api_msg:
+            st.warning(api_msg)
+        else:
+            st.error(f"Failed to answer the question: {e}")
+            with st.expander("Technical details"):
+                st.code(traceback.format_exc())
+    else:
+        st.write("Answer:", response['answer'])
 
-    # ✅ Display document similarity search results
-    with st.expander("Document Similarity Search"):
-        for i, doc in enumerate(response['context']):
-            st.write(f"Document {i+1}:")
-            st.write(doc.page_content)
-            st.write("-------------------------------")
+        # ✅ Display document similarity search results
+        with st.expander("Document Similarity Search"):
+            for i, doc in enumerate(response['context']):
+                st.write(f"Document {i+1}:")
+                st.write(doc.page_content)
+                st.write("-------------------------------")
